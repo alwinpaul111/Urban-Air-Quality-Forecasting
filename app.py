@@ -155,7 +155,8 @@ pm10_now = live['pm10'] if live and 'pm10' in live else float(cur['pm10'])
 a_now = A.aqi(pm25_now, pm10_now, std)
 col_now, cat_now = A.color(a_now, std), A.category(a_now, std)
 if live:
-    src = f"Ground stations (OpenAQ): median of {max(live.get('pm25_n', 0), live.get('pm10_n', 0))} nearby stations, latest reading {live['time'].tz_convert(TZ):%d %b %H:%M} IST"
+    src = (f"Ground stations (OpenAQ, {live.get('kind_pm25', 'all stations')}): median of {live.get('pm25_n', 0)} PM2.5 readings "
+           f"(range {live.get('pm25_min', 0):.0f} to {live.get('pm25_max', 0):.0f}), latest {live['time'].tz_convert(TZ):%d %b %H:%M} IST")
 else:
     src = 'Estimated now from the ML-corrected CAMS model. Add an OpenAQ key as a secret for live ground readings.'
 
@@ -192,6 +193,9 @@ with tab1:
     for i, html in enumerate(cards):
         pc[i % 3].markdown(html, unsafe_allow_html=True)
     st.caption('PM border colour shows the pollutant level on the selected AQI scale. Gas values are modelled and shown in ppb.')
+    if live and live.get('details'):
+        with st.expander('Live reading details: which stations were used'):
+            st.dataframe(pd.DataFrame(live['details']), hide_index=True, width='stretch')
 
     d = daily(out, std)
     st.subheader('4-day forecast')
