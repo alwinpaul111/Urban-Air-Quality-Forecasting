@@ -70,12 +70,12 @@ def load_models():
     return meta, boosters
 
 
-@st.cache_data(ttl=3600, show_spinner='Fetching latest forecasts...')
+@st.cache_data(ttl=840, show_spinner='Fetching latest forecasts...')
 def get_city(city):
     return fetch_city(city)
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@st.cache_data(ttl=840, show_spinner=False)
 def get_live(city):
     return latest_pm(*CITIES[city])
 
@@ -132,157 +132,166 @@ with st.sidebar:
     if st.button('Refresh data'):
         st.cache_data.clear()
         st.rerun()
+    st.caption('Data refreshes automatically every 15 minutes.')
     st.caption('General guidance only, not medical advice.')
 
-st.title(f'{city} Air Quality Index (AQI)')
-st.caption('Urban Air Quality Intelligence & Health Risk Prediction | Delhi-NCR | SDG 3, 11, 13')
 
-try:
-    df = get_city(city)
-    out, contrib = predict(df, bundle)
-except Exception as e:
-    st.error(f'Could not load forecast data: {e}')
-    st.stop()
+@st.fragment(run_every=900)
+def dashboard(city, std, group):
+    """Re-runs by itself every 15 minutes so the readings stay current."""
+    st.title(f'{city} Air Quality Index (AQI)')
+    st.caption('Urban Air Quality Intelligence & Health Risk Prediction | Delhi-NCR | SDG 3, 11, 13')
+    st.caption(f"Updated {pd.Timestamp.now(tz=TZ):%d %b %H:%M} IST | refreshes automatically every 15 minutes")
 
-now = pd.Timestamp.now(tz='UTC').floor('h')
-live = get_live(city)
-if live:
-    out = anchor(out, live, now)
-ci = out.index.get_indexer([now], method='nearest')[0]
-cur_df, cur = df.iloc[ci], out.iloc[ci]
-pm25_now = live['pm25'] if live and 'pm25' in live else float(cur['pm25'])
-pm10_now = live['pm10'] if live and 'pm10' in live else float(cur['pm10'])
-a_now = A.aqi(pm25_now, pm10_now, std)
-col_now, cat_now = A.color(a_now, std), A.category(a_now, std)
-if live:
-    src = (f"Ground stations (OpenAQ, {live.get('kind_pm25', 'all stations')}): median of {live.get('pm25_n', 0)} PM2.5 readings "
-           f"(range {live.get('pm25_min', 0):.0f} to {live.get('pm25_max', 0):.0f}), latest {live['time'].tz_convert(TZ):%d %b %H:%M} IST")
-else:
-    src = 'Estimated now from the ML-corrected CAMS model. Add an OpenAQ key as a secret for live ground readings.'
+    try:
+        df = get_city(city)
+        out, contrib = predict(df, bundle)
+    except Exception as e:
+        st.error(f'Could not load forecast data: {e}')
+        return
 
-tab1, tab2, tab3 = st.tabs(['City dashboard', 'Region overview', 'About & method'])
-
-with tab1:
-    c1, c2 = st.columns([3, 1.4])
-    ticks = ''.join(f'<div>{s}</div>' for s in A.SHORT[std])
-    grad = ','.join(f'{c} {i * 100 / 6:.1f}% {(i + 1) * 100 / 6:.1f}%' for i, c in enumerate(A.COLORS[std]))
-    c1.markdown(
-        f"<div class='hero' style='background:linear-gradient(135deg,{col_now},{col_now}99)'>"
-        f"<div class='lbl'>● {'LIVE' if live else 'ESTIMATED'} AQI ({'US' if std == A.STD_US else 'India'})</div>"
-        f"<div><span class='big'>{a_now:.0f}</span><span class='pill'>{cat_now}</span></div>"
-        f"<div class='pm'>PM2.5: <b>{pm25_now:.0f}</b> µg/m³ &nbsp;&nbsp; PM10: <b>{pm10_now:.0f}</b> µg/m³</div>"
-        f"<div class='scale' style='background:linear-gradient(90deg,{grad})'><div class='marker' style='left:{A.scale_pos(a_now, std) * 100:.1f}%'></div></div>"
-        f"<div class='ticks'>{ticks}</div><div class='src'>{src}</div></div>", unsafe_allow_html=True)
-    c2.markdown(
-        f"<div class='wx'><div class='t'>{cur_df['temperature_2m']:.0f}°C</div><div style='color:{MUTED}'>Current weather (model)</div>"
-        f"<div class='row'><div>Humidity<br><b>{cur_df['relative_humidity_2m']:.0f}%</b></div>"
-        f"<div>Wind<br><b>{cur_df['wind_speed_10m']:.1f} km/h</b></div></div></div>", unsafe_allow_html=True)
-
-    st.subheader('Major air pollutants')
-    def pcard(name, val, unit, tag, c):
-        return (f"<div class='pcard' style='border-left:6px solid {c}'><div><div class='n'>{name}</div><div class='tag'>{tag}</div></div>"
-                f"<div><div class='v'>{val:.0f}</div><div class='u'>{unit}</div></div></div>")
-    sub25 = A.color(A.sub_index(pm25_now, A.BREAKS[std]['pm25']), std)
-    sub10 = A.color(A.sub_index(pm10_now, A.BREAKS[std]['pm10']), std)
-    tag_pm = 'ground stations' if live else 'estimated'
-    gases = [('Carbon Monoxide (CO)', 'cams_carbon_monoxide', 'co'), ('Sulfur Dioxide (SO₂)', 'cams_sulphur_dioxide', 'so2'),
-             ('Nitrogen Dioxide (NO₂)', 'cams_nitrogen_dioxide', 'no2'), ('Ozone (O₃)', 'cams_ozone', 'o3')]
-    cards = [pcard('Particulate Matter (PM2.5)', pm25_now, 'µg/m³', tag_pm, sub25), pcard('Particulate Matter (PM10)', pm10_now, 'µg/m³', tag_pm, sub10)]
-    cards += [pcard(n, cur_df[k] * UG_TO_PPB[g], 'ppb', 'modelled (CAMS)', '#4DA3FF') for n, k, g in gases]
-    pc = st.columns(3)
-    for i, html in enumerate(cards):
-        pc[i % 3].markdown(html, unsafe_allow_html=True)
-    st.caption('PM border colour shows the pollutant level on the selected AQI scale. Gas values are modelled and shown in ppb.')
-    if live and live.get('details'):
-        with st.expander('Live reading details: which stations were used'):
-            st.dataframe(pd.DataFrame(live['details']), hide_index=True, width='stretch')
-
-    d = daily(out, std)
-    st.subheader('4-day forecast')
-    cols = st.columns(len(d))
-    for cc, (day, r) in zip(cols, d.iterrows()):
-        rk = A.risk(r['cat'], group, std)
-        c = A.color(r['aqi'], std)
-        cc.markdown(f"<div class='dcard' style='border-top:5px solid {c}'><div class='d'>{pd.Timestamp(day):%a %d %b}</div>"
-                    f"<div class='a' style='color:{c}'>{r['aqi']:.0f}</div><div>{r['cat']}</div>"
-                    f"<div style='color:{A.RISK_COLORS[rk]};font-weight:700'>Risk: {rk}</div></div>", unsafe_allow_html=True)
-    sel = st.selectbox('Day for details', list(d.index), format_func=lambda x: f'{pd.Timestamp(x):%A, %d %b}')
-    row = d.loc[sel]
-    rk = A.risk(row['cat'], group, std)
-    st.markdown(f"**Advice for {group.lower()}:** <span style='color:{A.RISK_COLORS[rk]};font-weight:700'>{rk} risk</span>", unsafe_allow_html=True)
-    st.write(A.ADVICE[rk])
-    if 'aqi_lo' in d:
-        st.caption(f"AQI range for this day (80% interval): {row['aqi_lo']:.0f} to {row['aqi_hi']:.0f}")
+    now = pd.Timestamp.now(tz='UTC').floor('h')
+    live = get_live(city)
     if live:
-        st.caption('Forecast is anchored to the latest ground reading; this correction fades over about 36 hours.')
-
-    cd = out.reset_index().rename(columns={out.index.name or 'index': 'time'})
-    cd['time'] = cd['time'].dt.tz_convert(TZ).dt.tz_localize(None)
-    base = alt.Chart(cd).encode(x=alt.X('time:T', title='Local time (IST)'))
-    layers = [base.mark_line(color='#13A89E').encode(y=alt.Y('pm25:Q', title='PM2.5 (µg/m³)'))]
-    if 'pm25_lo' in cd:
-        layers.insert(0, base.mark_area(opacity=0.2, color='#13A89E').encode(y='pm25_lo:Q', y2='pm25_hi:Q'))
-    layers.append(alt.Chart(pd.DataFrame({'y': [15, 60]})).mark_rule(strokeDash=[4, 4], color='#E76F51').encode(y='y:Q'))
-    st.altair_chart(alt.layer(*layers).properties(height=280), width='stretch')
-    st.caption('Hourly PM2.5. Dashed lines: WHO 24-hour guideline (15) and India 24-hour standard (60).')
-
-    st.markdown('**Why this forecast?**')
-    if contrib is not None:
-        mask = out.index.tz_convert(TZ).date == sel
-        cs = contrib[mask].mean().groupby(lambda f: LABELS[f]).sum().sort_values(key=abs, ascending=False).head(5)
-        for name, v in cs.head(3).items():
-            st.write(f"- {name.capitalize()} {'raises' if v > 0 else 'lowers'} expected PM2.5 by about {abs(v):.0f} µg/m³")
+        out = anchor(out, live, now)
+    ci = out.index.get_indexer([now], method='nearest')[0]
+    cur_df, cur = df.iloc[ci], out.iloc[ci]
+    pm25_now = live['pm25'] if live and 'pm25' in live else float(cur['pm25'])
+    pm10_now = live['pm10'] if live and 'pm10' in live else float(cur['pm10'])
+    a_now = A.aqi(pm25_now, pm10_now, std)
+    col_now, cat_now = A.color(a_now, std), A.category(a_now, std)
+    if live:
+        src = (f"Ground stations (OpenAQ, {live.get('kind_pm25', 'all stations')}): median of {live.get('pm25_n', 0)} PM2.5 readings "
+               f"(range {live.get('pm25_min', 0):.0f} to {live.get('pm25_max', 0):.0f}), latest {live['time'].tz_convert(TZ):%d %b %H:%M} IST")
     else:
-        st.write('Explanations appear once the ML models are trained and added to the repo.')
+        src = 'Estimated now from the ML-corrected CAMS model. Add an OpenAQ key as a secret for live ground readings.'
 
-    st.subheader('Prevent health problems: understand your risks')
-    cond = st.radio('Condition', list(CONDITIONS), horizontal=True, label_visibility='collapsed')
-    gi, dos, donts = CONDITIONS[cond]
-    hr = A.risk(cat_now, A.GROUPS[gi], std)
-    hc = A.RISK_COLORS[hr]
-    lo_r = {'Low': 'Low chances', 'Moderate': 'Some chance', 'High': 'High chances', 'Very High': 'Very high chances'}.get(hr, '')
-    st.markdown(
-        f"<div class='hbox'><div class='hleft' style='background:{hc}'><div style='font-size:13px;opacity:.9'>Today's air: {cat_now} (AQI {a_now:.0f})</div>"
-        f"<div style='font-size:20px;font-weight:800'>{lo_r} of {cond.lower()} symptoms</div></div>"
-        f"<div class='hright'><b style='font-size:17px'>{cond}</b><br>Risk of {cond.lower()} symptoms is "
-        f"<b style='color:{hc}'>{hr}</b> at the current AQI of {a_now:.0f} ({cat_now}).<h4>Do's</h4><ul>"
-        + ''.join(f'<li>✅ {t}</li>' for t in dos) + "</ul><h4>Don'ts</h4><ul>" + ''.join(f'<li>❌ {t}</li>' for t in donts) + '</ul></div></div>',
-        unsafe_allow_html=True)
-    st.caption('Disclaimer: these are precautionary suggestions based on air quality, not medical advice. Please consult a healthcare provider.')
+    tab1, tab2, tab3 = st.tabs(['City dashboard', 'Region overview', 'About & method'])
 
-with tab2:
-    st.caption('City-level forecast, no ground-station anchoring.')
-    when = st.radio('Show', ['Today', 'Tomorrow'], horizontal=True)
-    rows = []
-    for c in CITIES:
-        try:
-            dd = daily(predict(get_city(c), bundle)[0], std)
-            i = 0 if when == 'Today' else 1
-            a = dd['aqi'].iloc[i]
-            rows.append({'City': c, 'lat': CITIES[c][0], 'lon': CITIES[c][1], 'AQI': round(a), 'Category': dd['cat'].iloc[i],
-                         'color': [int(A.color(a, std)[j:j + 2], 16) for j in (1, 3, 5)] + [190]})
-        except Exception:
-            pass
-    if rows:
-        reg = pd.DataFrame(rows)
-        reg['label'] = reg['City'] + ' ' + reg['AQI'].astype(str)
-        layers = [pdk.Layer('ScatterplotLayer', reg, get_position='[lon, lat]', get_radius=7000, get_fill_color='color', pickable=True),
-                  pdk.Layer('TextLayer', reg, get_position='[lon, lat]', get_text='label', get_size=15, get_color=[20, 20, 20, 255])]
-        st.pydeck_chart(pdk.Deck(layers=layers, map_style='light', initial_view_state=pdk.ViewState(latitude=28.55, longitude=77.3, zoom=8.6),
-                                 tooltip={'text': '{City}\nAQI {AQI} ({Category})'}))
-        st.markdown(' '.join(f"<span class='chip' style='background:{c}'>{n}</span>" for n, c in zip(A.CATS[std], A.COLORS[std])), unsafe_allow_html=True)
-        st.dataframe(reg[['City', 'AQI', 'Category']], hide_index=True, width='stretch')
+    with tab1:
+        c1, c2 = st.columns([3, 1.4])
+        ticks = ''.join(f'<div>{s}</div>' for s in A.SHORT[std])
+        grad = ','.join(f'{c} {i * 100 / 6:.1f}% {(i + 1) * 100 / 6:.1f}%' for i, c in enumerate(A.COLORS[std]))
+        c1.markdown(
+            f"<div class='hero' style='background:linear-gradient(135deg,{col_now},{col_now}99)'>"
+            f"<div class='lbl'>● {'LIVE' if live else 'ESTIMATED'} AQI ({'US' if std == A.STD_US else 'India'})</div>"
+            f"<div><span class='big'>{a_now:.0f}</span><span class='pill'>{cat_now}</span></div>"
+            f"<div class='pm'>PM2.5: <b>{pm25_now:.0f}</b> µg/m³ &nbsp;&nbsp; PM10: <b>{pm10_now:.0f}</b> µg/m³</div>"
+            f"<div class='scale' style='background:linear-gradient(90deg,{grad})'><div class='marker' style='left:{A.scale_pos(a_now, std) * 100:.1f}%'></div></div>"
+            f"<div class='ticks'>{ticks}</div><div class='src'>{src}</div></div>", unsafe_allow_html=True)
+        c2.markdown(
+            f"<div class='wx'><div class='t'>{cur_df['temperature_2m']:.0f}°C</div><div style='color:{MUTED}'>Current weather (model)</div>"
+            f"<div class='row'><div>Humidity<br><b>{cur_df['relative_humidity_2m']:.0f}%</b></div>"
+            f"<div>Wind<br><b>{cur_df['wind_speed_10m']:.1f} km/h</b></div></div></div>", unsafe_allow_html=True)
 
-with tab3:
-    st.markdown(
-        '**Live values:** when an OpenAQ key is set as a secret, the hero card and PM cards use the median of the latest ground-station readings within 15 km. '
-        'Otherwise they are estimates from the ML model.  \n'
-        '**Forecast:** LightGBM models trained on OpenAQ station readings correct CAMS forecasts using weather and calendar features; quantile models give an 80% interval; '
-        'when live readings exist, forecasts are scaled by the latest ground/model ratio, fading over about 36 hours.  \n'
-        '**AQI:** computed from PM2.5 and PM10 only, on either the US EPA scale (as on aqi.in) or the CPCB India scale, so numbers differ between the two.  \n'
-        '**Health risk:** our own mapping from AQI category to risk for three sensitivity profiles.')
-    if bundle:
-        m = bundle[0]['metrics']
-        st.dataframe(pd.DataFrame([{'Pollutant': p, 'Model MAE': v['model']['mae'], 'CAMS MAE': v['raw_cams_baseline']['mae'], 'Model R2': v['model']['r2'],
-                                    '80% interval coverage': v['interval_80_coverage']} for p, v in m.items()]), hide_index=True, width='stretch')
-    st.warning('General guidance only, not medical advice. Forecasts can be wrong, especially during extreme events.')
+        st.subheader('Major air pollutants')
+        def pcard(name, val, unit, tag, c):
+            return (f"<div class='pcard' style='border-left:6px solid {c}'><div><div class='n'>{name}</div><div class='tag'>{tag}</div></div>"
+                    f"<div><div class='v'>{val:.0f}</div><div class='u'>{unit}</div></div></div>")
+        sub25 = A.color(A.sub_index(pm25_now, A.BREAKS[std]['pm25']), std)
+        sub10 = A.color(A.sub_index(pm10_now, A.BREAKS[std]['pm10']), std)
+        tag_pm = 'ground stations' if live else 'estimated'
+        gases = [('Carbon Monoxide (CO)', 'cams_carbon_monoxide', 'co'), ('Sulfur Dioxide (SO₂)', 'cams_sulphur_dioxide', 'so2'),
+                 ('Nitrogen Dioxide (NO₂)', 'cams_nitrogen_dioxide', 'no2'), ('Ozone (O₃)', 'cams_ozone', 'o3')]
+        cards = [pcard('Particulate Matter (PM2.5)', pm25_now, 'µg/m³', tag_pm, sub25), pcard('Particulate Matter (PM10)', pm10_now, 'µg/m³', tag_pm, sub10)]
+        cards += [pcard(n, cur_df[k] * UG_TO_PPB[g], 'ppb', 'modelled (CAMS)', '#4DA3FF') for n, k, g in gases]
+        pc = st.columns(3)
+        for i, html in enumerate(cards):
+            pc[i % 3].markdown(html, unsafe_allow_html=True)
+        st.caption('PM border colour shows the pollutant level on the selected AQI scale. Gas values are modelled and shown in ppb.')
+        if live and live.get('details'):
+            with st.expander('Live reading details: which stations were used'):
+                st.dataframe(pd.DataFrame(live['details']), hide_index=True, width='stretch')
+
+        d = daily(out, std)
+        st.subheader('4-day forecast')
+        cols = st.columns(len(d))
+        for cc, (day, r) in zip(cols, d.iterrows()):
+            rk = A.risk(r['cat'], group, std)
+            c = A.color(r['aqi'], std)
+            cc.markdown(f"<div class='dcard' style='border-top:5px solid {c}'><div class='d'>{pd.Timestamp(day):%a %d %b}</div>"
+                        f"<div class='a' style='color:{c}'>{r['aqi']:.0f}</div><div>{r['cat']}</div>"
+                        f"<div style='color:{A.RISK_COLORS[rk]};font-weight:700'>Risk: {rk}</div></div>", unsafe_allow_html=True)
+        sel = st.selectbox('Day for details', list(d.index), format_func=lambda x: f'{pd.Timestamp(x):%A, %d %b}')
+        row = d.loc[sel]
+        rk = A.risk(row['cat'], group, std)
+        st.markdown(f"**Advice for {group.lower()}:** <span style='color:{A.RISK_COLORS[rk]};font-weight:700'>{rk} risk</span>", unsafe_allow_html=True)
+        st.write(A.ADVICE[rk])
+        if 'aqi_lo' in d:
+            st.caption(f"AQI range for this day (80% interval): {row['aqi_lo']:.0f} to {row['aqi_hi']:.0f}")
+        if live:
+            st.caption('Forecast is anchored to the latest ground reading; this correction fades over about 36 hours.')
+
+        cd = out.reset_index().rename(columns={out.index.name or 'index': 'time'})
+        cd['time'] = cd['time'].dt.tz_convert(TZ).dt.tz_localize(None)
+        base = alt.Chart(cd).encode(x=alt.X('time:T', title='Local time (IST)'))
+        layers = [base.mark_line(color='#13A89E').encode(y=alt.Y('pm25:Q', title='PM2.5 (µg/m³)'))]
+        if 'pm25_lo' in cd:
+            layers.insert(0, base.mark_area(opacity=0.2, color='#13A89E').encode(y='pm25_lo:Q', y2='pm25_hi:Q'))
+        layers.append(alt.Chart(pd.DataFrame({'y': [15, 60]})).mark_rule(strokeDash=[4, 4], color='#E76F51').encode(y='y:Q'))
+        st.altair_chart(alt.layer(*layers).properties(height=280), width='stretch')
+        st.caption('Hourly PM2.5. Dashed lines: WHO 24-hour guideline (15) and India 24-hour standard (60).')
+
+        st.markdown('**Why this forecast?**')
+        if contrib is not None:
+            mask = out.index.tz_convert(TZ).date == sel
+            cs = contrib[mask].mean().groupby(lambda f: LABELS[f]).sum().sort_values(key=abs, ascending=False).head(5)
+            for name, v in cs.head(3).items():
+                st.write(f"- {name.capitalize()} {'raises' if v > 0 else 'lowers'} expected PM2.5 by about {abs(v):.0f} µg/m³")
+        else:
+            st.write('Explanations appear once the ML models are trained and added to the repo.')
+
+        st.subheader('Prevent health problems: understand your risks')
+        cond = st.radio('Condition', list(CONDITIONS), horizontal=True, label_visibility='collapsed')
+        gi, dos, donts = CONDITIONS[cond]
+        hr = A.risk(cat_now, A.GROUPS[gi], std)
+        hc = A.RISK_COLORS[hr]
+        lo_r = {'Low': 'Low chances', 'Moderate': 'Some chance', 'High': 'High chances', 'Very High': 'Very high chances'}.get(hr, '')
+        st.markdown(
+            f"<div class='hbox'><div class='hleft' style='background:{hc}'><div style='font-size:13px;opacity:.9'>Today's air: {cat_now} (AQI {a_now:.0f})</div>"
+            f"<div style='font-size:20px;font-weight:800'>{lo_r} of {cond.lower()} symptoms</div></div>"
+            f"<div class='hright'><b style='font-size:17px'>{cond}</b><br>Risk of {cond.lower()} symptoms is "
+            f"<b style='color:{hc}'>{hr}</b> at the current AQI of {a_now:.0f} ({cat_now}).<h4>Do's</h4><ul>"
+            + ''.join(f'<li>✅ {t}</li>' for t in dos) + "</ul><h4>Don'ts</h4><ul>" + ''.join(f'<li>❌ {t}</li>' for t in donts) + '</ul></div></div>',
+            unsafe_allow_html=True)
+        st.caption('Disclaimer: these are precautionary suggestions based on air quality, not medical advice. Please consult a healthcare provider.')
+
+    with tab2:
+        st.caption('City-level forecast, no ground-station anchoring.')
+        when = st.radio('Show', ['Today', 'Tomorrow'], horizontal=True)
+        rows = []
+        for c in CITIES:
+            try:
+                dd = daily(predict(get_city(c), bundle)[0], std)
+                i = 0 if when == 'Today' else 1
+                a = dd['aqi'].iloc[i]
+                rows.append({'City': c, 'lat': CITIES[c][0], 'lon': CITIES[c][1], 'AQI': round(a), 'Category': dd['cat'].iloc[i],
+                             'color': [int(A.color(a, std)[j:j + 2], 16) for j in (1, 3, 5)] + [190]})
+            except Exception:
+                pass
+        if rows:
+            reg = pd.DataFrame(rows)
+            reg['label'] = reg['City'] + ' ' + reg['AQI'].astype(str)
+            layers = [pdk.Layer('ScatterplotLayer', reg, get_position='[lon, lat]', get_radius=7000, get_fill_color='color', pickable=True),
+                      pdk.Layer('TextLayer', reg, get_position='[lon, lat]', get_text='label', get_size=15, get_color=[20, 20, 20, 255])]
+            st.pydeck_chart(pdk.Deck(layers=layers, map_style='light', initial_view_state=pdk.ViewState(latitude=28.55, longitude=77.3, zoom=8.6),
+                                     tooltip={'text': '{City}\nAQI {AQI} ({Category})'}))
+            st.markdown(' '.join(f"<span class='chip' style='background:{c}'>{n}</span>" for n, c in zip(A.CATS[std], A.COLORS[std])), unsafe_allow_html=True)
+            st.dataframe(reg[['City', 'AQI', 'Category']], hide_index=True, width='stretch')
+
+    with tab3:
+        st.markdown(
+            '**Live values:** when an OpenAQ key is set as a secret, the hero card and PM cards use the median of the latest ground-station readings within 15 km. '
+            'Otherwise they are estimates from the ML model.  \n'
+            '**Forecast:** LightGBM models trained on OpenAQ station readings correct CAMS forecasts using weather and calendar features; quantile models give an 80% interval; '
+            'when live readings exist, forecasts are scaled by the latest ground/model ratio, fading over about 36 hours.  \n'
+            '**AQI:** computed from PM2.5 and PM10 only, on either the US EPA scale (as on aqi.in) or the CPCB India scale, so numbers differ between the two.  \n'
+            '**Health risk:** our own mapping from AQI category to risk for three sensitivity profiles.')
+        if bundle:
+            m = bundle[0]['metrics']
+            st.dataframe(pd.DataFrame([{'Pollutant': p, 'Model MAE': v['model']['mae'], 'CAMS MAE': v['raw_cams_baseline']['mae'], 'Model R2': v['model']['r2'],
+                                        '80% interval coverage': v['interval_80_coverage']} for p, v in m.items()]), hide_index=True, width='stretch')
+        st.warning('General guidance only, not medical advice. Forecasts can be wrong, especially during extreme events.')
+
+
+dashboard(city, std, group)
