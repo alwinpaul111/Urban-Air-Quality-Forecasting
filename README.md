@@ -1,7 +1,6 @@
 # Urban Air Quality Intelligence & Health Risk Prediction
 
-Streamlit dashboard for Delhi-NCR (Ghaziabad, Noida, Delhi, Gurugram, Faridabad) that turns a 4-day air-quality outlook into AQI categories and **health-risk levels for three sensitivity groups**, with prediction intervals and feature-level explanations. AQI LIVE READING UPDATED. 
-
+Streamlit dashboard for Delhi-NCR (Ghaziabad, Noida, Delhi, Gurugram, Faridabad) that turns a 4-day air-quality outlook into AQI categories and **health-risk levels for three sensitivity groups**, with prediction intervals and feature-level explanations.
 ## How it works
 - `src/data.py`: live weather + CAMS air-quality forecasts from Open-Meteo (no API key).
 - `train.py`: LightGBM models learn to correct CAMS forecasts towards OpenAQ ground-station readings (mean + 10th/90th percentile models, time-based split).
