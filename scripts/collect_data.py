@@ -6,12 +6,6 @@ Sources
   2. Open-Meteo  : historical weather (ERA5 archive)
   3. Open-Meteo  : CAMS modelled air quality (used as a feature / gap-filler)
 
-Setup
-  pip install -r requirements.txt
-  Get a free OpenAQ API key: https://explore.openaq.org  (sign up -> Settings -> API key)
-  export OPENAQ_API_KEY="your_key"          # Linux/Mac
-  set OPENAQ_API_KEY=your_key               # Windows cmd
-  # Colab: os.environ["OPENAQ_API_KEY"] = "your_key"
 
 Usage
   python collect_data.py --start 2024-01-01 --end 2026-10-01
