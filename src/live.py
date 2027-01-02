@@ -1,8 +1,5 @@
 """Latest ground-station PM readings from OpenAQ (needs a free API key stored as a secret).
 
-Finds stations within the radius, prefers reference monitors (what aqi.in and CPCB show),
-and ignores zero readings, wrong units and stale values. Reads each nearby location directly,
-so readings from far-away stations can never leak into the average.
 """
 import math
 import os
